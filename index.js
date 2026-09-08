@@ -190,15 +190,27 @@ class BlindRelaySession extends EventEmitter {
       link.activate(keyString)
     }
 
-    // 3rd pass: Let either end of the link know the streams were set up.
-    for (const { isInitiator, session, remoteId, stream } of pair.links) {
+    // 3rd pass: Snapshot both ends before notifications can synchronously tear down the pair.
+    const notifications = pair.links.map(({ isInitiator, session, remoteId, stream }) => ({
+      isInitiator,
+      session,
+      remoteId,
+      stream,
+      streamId: stream.id
+    }))
+
+    // 4th pass: Let both ends know the streams were set up before running close paths or callbacks.
+    for (const { isInitiator, session, streamId } of notifications) {
       session._pair.send({
         isInitiator,
         token,
-        id: stream.id,
+        id: streamId,
         seq: 0
       })
+    }
 
+    // 5th pass: Complete graceful closes and notify local observers.
+    for (const { isInitiator, session, remoteId, stream } of notifications) {
       session._endMaybe()
 
       session.emit('pair', isInitiator, token, stream, remoteId)
