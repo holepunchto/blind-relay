@@ -437,8 +437,9 @@ exports.Client = class BlindRelayClient extends EventEmitter {
   _onpair({ isInitiator, token, id: remoteId }) {
     const request = this._requests.get(token.toString('hex'))
 
-    if (request === undefined || request.isInitiator !== isInitiator) return
+    if (request === undefined || request.isInitiator !== isInitiator || request.paired) return
 
+    request.paired = true
     request.push(remoteId)
     request.push(null)
 
@@ -509,6 +510,7 @@ class BlindRelayRequest extends Readable {
     this.isInitiator = isInitiator
     this.token = token
     this.stream = stream
+    this.paired = false
   }
 
   _open(cb) {
