@@ -100,6 +100,43 @@ test('both peers can unpair after pairing', (t) => {
   }
 })
 
+test('pair request emits one remote id', (t) => {
+  t.plan(1)
+
+  const udx = new UDX()
+
+  let id = 0
+  const createStream = (opts) => udx.createStream(++id, opts)
+
+  const server = withServer(t, createStream)
+  const token = relay.token()
+
+  {
+    const { client, session } = withClient(t, server, { withSession: true })
+
+    const send = session._pair.send.bind(session._pair)
+    session._pair.send = (m) => {
+      session.cork()
+      send(m)
+      send(m)
+      session.uncork()
+    }
+
+    let pairs = 0
+
+    client
+      .pair(true, token, createStream())
+      .on('error', (err) => t.fail(err))
+      .on('data', () => pairs++)
+      .on('end', () => t.is(pairs, 1))
+  }
+
+  withClient(t, server)
+    .pair(false, token, createStream())
+    .on('error', (err) => t.fail(err))
+    .on('data', noop)
+})
+
 test('one-sided unpair closes both active relay streams', { timeout: 5000 }, async (t) => {
   t.plan(2)
 
