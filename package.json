@@ -1,6 +1,6 @@
 {
   "name": "blind-relay",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Blind relay for UDX over Protomux channels",
   "main": "index.js",
   "files": [
