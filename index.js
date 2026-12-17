@@ -139,8 +139,8 @@ class BlindRelaySession extends EventEmitter {
       }
     }
 
-    for (const link of this._links.values()) {
-      link.destroy(err)
+    for (const link of [...this._links.values()]) {
+      link.destroyPair(err)
     }
 
     this._pairing.clear()
@@ -190,15 +190,27 @@ class BlindRelaySession extends EventEmitter {
       link.activate(keyString)
     }
 
-    // 3rd pass: Let either end of the link know the streams were set up.
-    for (const { isInitiator, session, remoteId, stream } of pair.links) {
+    // 3rd pass: Snapshot both ends before notifications can synchronously tear down the pair.
+    const notifications = pair.links.map(({ isInitiator, session, remoteId, stream }) => ({
+      isInitiator,
+      session,
+      remoteId,
+      stream,
+      streamId: stream.id
+    }))
+
+    // 4th pass: Let both ends know the streams were set up before running close paths or callbacks.
+    for (const { isInitiator, session, streamId } of notifications) {
       session._pair.send({
         isInitiator,
         token,
-        id: stream.id,
+        id: streamId,
         seq: 0
       })
+    }
 
+    // 5th pass: Complete graceful closes and notify local observers.
+    for (const { isInitiator, session, remoteId, stream } of notifications) {
       session._endMaybe()
 
       session.emit('pair', isInitiator, token, stream, remoteId)
@@ -303,10 +315,16 @@ class BlindRelayLink {
       if (this.stream !== stream) return
 
       this.stream = null
-      unlink(this)
-      this.session._links.delete(keyString)
+      stream.off('close', this._onclose)
+      stream.off('error', this.session._onerror)
+      this._onclose = null
       this.session._server._untrackActiveLink(keyString)
       this.session._server.stats.streams.closed++
+
+      // Keep the link reachable while its remote half is still active.
+      if (this.remote !== null && this.remote.stream !== null) return
+
+      this.destroyPair()
     }
 
     stream.on('error', this.session._onerror).on('close', this._onclose).relayTo(this.remote.stream)
@@ -320,7 +338,11 @@ class BlindRelayLink {
   destroy(err) {
     const stream = this.stream
 
-    if (!stream) return
+    if (!stream) {
+      unlink(this)
+      this._remove()
+      return
+    }
 
     this.stream = null
 
@@ -329,10 +351,16 @@ class BlindRelayLink {
 
     stream.off('error', this.session._onerror)
     unlink(this)
-    this.session._links.delete(this.keyString)
+    this._remove()
     this.session._server._untrackActiveLink(this.keyString)
     this.session._server.stats.streams.closed++
     stream.on('error', noop).destroy(err)
+  }
+
+  _remove() {
+    if (this.session._links.get(this.keyString) === this) {
+      this.session._links.delete(this.keyString)
+    }
   }
 
   destroyPair(err) {

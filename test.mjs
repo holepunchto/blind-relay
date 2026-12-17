@@ -299,6 +299,172 @@ test('stats: session close cancels pending pairings', async (t) => {
   })
 })
 
+test('stats: session close tears down both active relay streams', { timeout: 5000 }, async (t) => {
+  const udx = new UDX()
+
+  let id = 0
+  const createStream = (opts) => udx.createStream(++id, opts)
+
+  const server = withServer(t, createStream)
+  const token = relay.token()
+
+  const { client: clientA, session: sessionA } = withClient(t, server, {
+    withSession: true
+  })
+  const { client: clientB, session: sessionB } = withClient(t, server, {
+    withSession: true
+  })
+  const streamA = createStream()
+  const streamB = createStream()
+
+  const pairedA = once(sessionA, 'pair')
+  const pairedB = once(sessionB, 'pair')
+  const requestA = clientA.pair(true, token, streamA)
+  const requestB = clientB.pair(false, token, streamB)
+
+  const [pairA, pairB] = await Promise.all([
+    pairedA,
+    pairedB,
+    once(requestA, 'data'),
+    once(requestB, 'data')
+  ])
+
+  t.is(server.stats.pairings.active, 1)
+  t.is(server.stats.streams.active, 2)
+
+  const closed = Promise.all([once(sessionA, 'close'), onceClose(pairA[2]), onceClose(pairB[2])])
+  clientA.destroy()
+  await closed
+
+  t.is(server.stats.pairings.active, 0)
+  t.is(server.stats.streams.active, 0)
+})
+
+test('stats: session close tears down a half-closed active pair', { timeout: 5000 }, async (t) => {
+  const udx = new UDX()
+
+  let id = 0
+  const createStream = (opts) => udx.createStream(++id, opts)
+
+  const server = withServer(t, createStream)
+  const token = relay.token()
+
+  const { client: clientA, session: sessionA } = withClient(t, server, {
+    withSession: true
+  })
+  const { client: clientB, session: sessionB } = withClient(t, server, {
+    withSession: true
+  })
+
+  const pairedA = once(sessionA, 'pair')
+  const pairedB = once(sessionB, 'pair')
+  const requestA = clientA.pair(true, token, createStream())
+  const requestB = clientB.pair(false, token, createStream())
+
+  const [pairA, pairB] = await Promise.all([
+    pairedA,
+    pairedB,
+    once(requestA, 'data'),
+    once(requestB, 'data')
+  ])
+  const relayStreamA = pairA[2]
+  const relayStreamB = pairB[2]
+
+  const relayAClosed = onceClose(relayStreamA)
+  relayStreamA.destroy()
+  await relayAClosed
+
+  t.is(server.stats.pairings.active, 1)
+  t.is(server.stats.streams.active, 1)
+
+  const closed = Promise.all([once(sessionA, 'close'), onceClose(relayStreamB)])
+  clientA.destroy()
+  await closed
+
+  t.is(server.stats.pairings.active, 0)
+  t.is(server.stats.streams.active, 0)
+})
+
+test('pending session end preserves pair notifications', { timeout: 5000 }, async (t) => {
+  const udx = new UDX()
+  const relayClosed = []
+  let id = 0
+
+  const createStream = (opts) => udx.createStream(++id, opts)
+  const server = withServer(t, (opts) => {
+    const stream = createStream(opts)
+    relayClosed.push(onceClose(stream))
+    return stream
+  })
+  const token = relay.token()
+  const { client: clientA, session: sessionA } = withClient(t, server, {
+    withSession: true
+  })
+  const { client: clientB, session: sessionB } = withClient(t, server, {
+    withSession: true
+  })
+
+  const pairedA = once(sessionA, 'pair')
+  const pairedB = once(sessionB, 'pair')
+  const clientPairedA = once(clientA, 'pair')
+  const requestA = clientA.pair(false, token, createStream())
+  requestA.on('data', noop).on('error', (err) => {
+    if (err.code !== 'CHANNEL_CLOSED') throw err
+  })
+
+  await waitFor(() => server.stats.pairings.pending === 1)
+
+  const ending = sessionA.end()
+  const requestB = clientB.pair(true, token, createStream())
+  const responseB = once(requestB, 'data')
+
+  await Promise.all([clientPairedA, responseB, pairedA, pairedB, ending])
+  await Promise.all(relayClosed)
+
+  t.is(server.stats.pairings.active, 0)
+  t.is(server.stats.streams.active, 0)
+})
+
+test('pair callback teardown preserves remote notification', { timeout: 5000 }, async (t) => {
+  const udx = new UDX()
+  const relayClosed = []
+  let id = 0
+
+  const createStream = (opts) => udx.createStream(++id, opts)
+  const server = withServer(t, (opts) => {
+    const stream = createStream(opts)
+    relayClosed.push(onceClose(stream))
+    return stream
+  })
+  const token = relay.token()
+  const { client: clientA, session: sessionA } = withClient(t, server, {
+    withSession: true
+  })
+  const { client: clientB, session: sessionB } = withClient(t, server, {
+    withSession: true
+  })
+
+  const pairedA = new Promise((resolve) => {
+    sessionA.once('pair', (...args) => {
+      sessionA.destroy()
+      resolve(args)
+    })
+  })
+  const pairedB = once(sessionB, 'pair')
+  const clientPairedA = once(clientA, 'pair')
+  const requestA = clientA.pair(false, token, createStream())
+  const requestB = clientB.pair(true, token, createStream())
+  requestA.on('data', noop).on('error', (err) => {
+    if (err.code !== 'CHANNEL_CLOSED') throw err
+  })
+
+  await Promise.all([clientPairedA, once(requestB, 'data'), pairedA, pairedB])
+  await Promise.all(relayClosed)
+
+  t.is(server.stats.pairings.active, 0)
+  t.is(server.stats.streams.active, 0)
+})
+
 test('stats: cancelled active pairings', async (t) => {
   const udx = new UDX()
 
