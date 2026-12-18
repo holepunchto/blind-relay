@@ -343,6 +343,8 @@ class BlindRelayLink {
   }
 
   _onfirewall(socket, port, host) {
+    if (this.stream === null || this.stream.connected) return true
+
     this.stream.connect(socket, this.remoteId, port, host)
 
     return false
