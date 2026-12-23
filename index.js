@@ -554,8 +554,6 @@ function unlink(link) {
 
   if (remote && remote.remote === link) {
     remote.remote = null
-
-    // Its session is gone, so nobody else destroys it
     if (remote.session.closed) remote.destroy()
   }
 }
