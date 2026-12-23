@@ -167,6 +167,32 @@ test('one-sided unpair closes both active relay streams', { timeout: 5000 }, asy
   t.pass('unpair closed both active relay streams')
 })
 
+test('pair stays until both sessions have closed', async (t) => {
+  const udx = new UDX()
+
+  let id = 0
+  const createStream = (opts) => udx.createStream(++id, opts)
+
+  const server = withServer(t, createStream)
+  const token = relay.token()
+
+  const clientA = withClient(t, server)
+  const clientB = withClient(t, server)
+
+  await Promise.all([
+    once(clientA.pair(true, token, createStream()), 'data'),
+    once(clientB.pair(false, token, createStream()), 'data')
+  ])
+
+  clientA.destroy()
+  await waitFor(() => server.stats.sessions.closed === 1)
+  t.is(server.stats.streams.active, 2)
+
+  clientB.destroy()
+  await waitFor(() => server.stats.sessions.closed === 2)
+  t.is(server.stats.streams.active, 0)
+})
+
 test('link ignores firewall calls once its stream is connected', async (t) => {
   const udx = new UDX()
   const socket = withSocket(t, udx)
