@@ -103,6 +103,8 @@ class BlindRelaySession extends EventEmitter {
     this._links = new Map()
 
     this._onerror = (err) => {
+      if (this.closed) return
+
       this._server.stats.streams.errors++
       this.emit('error', err)
     }
@@ -140,7 +142,8 @@ class BlindRelaySession extends EventEmitter {
     }
 
     for (const link of this._links.values()) {
-      link.destroy(err)
+      // The other peer may still resend through the relay, so the pair stays until both have left
+      if (this._error || !link.remote || link.remote.session.closed) link.destroy(err)
     }
 
     this._pairing.clear()
@@ -551,6 +554,9 @@ function unlink(link) {
 
   if (remote && remote.remote === link) {
     remote.remote = null
+
+    // Its session is gone, so nobody else destroys it
+    if (remote.session.closed) remote.destroy()
   }
 }
 

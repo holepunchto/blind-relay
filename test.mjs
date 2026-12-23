@@ -167,6 +167,68 @@ test('one-sided unpair closes both active relay streams', { timeout: 5000 }, asy
   t.pass('unpair closed both active relay streams')
 })
 
+test('relays until both sessions have closed', { timeout: 5000 }, async (t) => {
+  const udx = new UDX()
+  const socket = withSocket(t, udx)
+
+  let id = 0
+  const createStream = (opts) => udx.createStream(++id, opts)
+
+  const server = withServer(t, createStream)
+  const token = relay.token()
+
+  const { client: clientA, session: sessionA } = withClient(t, server, { withSession: true })
+  const clientB = withClient(t, server)
+  const streamA = createStream()
+  const streamB = createStream()
+
+  const [[idA], [idB]] = await Promise.all([
+    once(clientA.pair(true, token, streamA), 'data'),
+    once(clientB.pair(false, token, streamB), 'data')
+  ])
+
+  streamA.on('error', noop).connect(socket, idA, socket.address().port)
+  streamB.on('error', noop).connect(socket, idB, socket.address().port)
+
+  streamA.write('hello')
+  streamB.write('hello')
+  await Promise.all([once(streamA, 'data'), once(streamB, 'data')])
+
+  const closed = once(sessionA, 'close')
+  clientA.destroy()
+  await closed
+
+  streamB.write('late')
+  const [data] = await once(streamA, 'data')
+  t.is(data.toString(), 'late')
+
+  // The destroy is relayed too, without an error on the closed session
+  streamA.destroy()
+  await onceClose(streamB)
+})
+
+test('destroying a session ends its pairs', async (t) => {
+  const udx = new UDX()
+
+  let id = 0
+  const createStream = (opts) => udx.createStream(++id, opts)
+
+  const server = withServer(t, createStream)
+  const token = relay.token()
+
+  const { client: clientA, session: sessionA } = withClient(t, server, { withSession: true })
+  const clientB = withClient(t, server)
+
+  const [[, , relayStream]] = await Promise.all([
+    once(sessionA, 'pair'),
+    once(clientA.pair(true, token, createStream()), 'data'),
+    once(clientB.pair(false, token, createStream()), 'data')
+  ])
+
+  sessionA.destroy()
+  t.ok(relayStream.destroying)
+})
+
 test('link ignores firewall calls once its stream is connected', async (t) => {
   const udx = new UDX()
   const socket = withSocket(t, udx)
