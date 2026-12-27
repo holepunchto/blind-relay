@@ -1,5 +1,7 @@
 import test from 'brittle'
 import UDX from 'udx-native'
+import Protomux from 'protomux'
+import { Duplex } from 'streamx'
 import { once } from 'bare-events'
 
 import relay from './index.js'
@@ -190,6 +192,38 @@ test('link ignores firewall calls once its stream is connected', async (t) => {
 
   t.is(link._onfirewall(socket, port, '127.0.0.1'), false)
   t.execution(() => link._onfirewall(socket, port, '127.0.0.1'))
+})
+
+test('Client.from reuses the client of a mux until it closes', (t) => {
+  const mux = new Protomux(new Duplex())
+  const client = relay.Client.from(mux)
+
+  t.is(relay.Client.from(mux), client)
+  t.is(relay.Client.from(mux.stream), client)
+
+  client.destroy()
+
+  t.ok(client.closed)
+  t.not(relay.Client.from(mux), client)
+})
+
+test('Client.from keeps an open client when another one on the stream closes', (t) => {
+  const mux = new Protomux(new Duplex())
+  const client = relay.Client.from(mux)
+
+  new relay.Client(mux, { id: relay.token() }).destroy()
+
+  t.is(relay.Client.from(mux), client)
+})
+
+test('Client.from throws when the stream is destroyed', async (t) => {
+  const mux = new Protomux(new Duplex())
+  const closed = once(mux.stream, 'close')
+
+  mux.stream.destroy()
+  await closed
+
+  t.exception(() => relay.Client.from(mux), { code: 'CHANNEL_DESTROYED' })
 })
 
 test('stats: session lifecycle', async (t) => {

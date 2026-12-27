@@ -355,10 +355,11 @@ exports.Client = class BlindRelayClient extends EventEmitter {
   static _clients = new WeakMap()
 
   static from(stream, opts) {
-    let client = this._clients.get(stream)
+    const key = stream.isProtomux ? stream.stream : stream
+    let client = this._clients.get(key)
     if (client) return client
     client = new this(stream, opts)
-    this._clients.set(stream, client)
+    this._clients.set(key, client)
     return client
   }
 
@@ -377,6 +378,8 @@ exports.Client = class BlindRelayClient extends EventEmitter {
       onclose: this._onclose.bind(this),
       ondestroy: this._ondestroy.bind(this)
     })
+
+    if (this._channel === null) throw errors.CHANNEL_DESTROYED()
 
     this._pair = this._channel.addMessage({
       encoding: m.pair,
@@ -426,7 +429,8 @@ exports.Client = class BlindRelayClient extends EventEmitter {
 
     this._requests.clear()
 
-    this.constructor._clients.delete(this.stream)
+    const clients = this.constructor._clients
+    if (clients.get(this.stream) === this) clients.delete(this.stream)
 
     this.emit('close')
   }
