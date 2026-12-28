@@ -218,6 +218,49 @@ test('link ignores firewall calls once its stream is connected', async (t) => {
   t.execution(() => link._onfirewall(socket, port, '127.0.0.1'))
 })
 
+test('relays to a peer that never sends anything', async (t) => {
+  const udx = new UDX()
+  const socket = withSocket(t, udx)
+  const { port } = socket.address()
+
+  let id = 0
+  const createStream = (opts) => udx.createStream(++id, opts)
+
+  const server = withServer(t, createStream)
+  const token = relay.token()
+
+  const clientA = withClient(t, server)
+  const { client: clientB, session } = withClient(t, server, { withSession: true })
+
+  let onreply
+  const reply = new Promise((resolve) => (onreply = resolve))
+  session.stream.rawStream = { connected: true, socket, remotePort: port, remoteHost: '127.0.0.1' }
+  session.stream.flush = () => reply
+
+  const streamA = createStream()
+  const streamB = createStream()
+
+  const paired = once(session, 'pair')
+  const request = clientA.pair(true, token, streamA)
+  clientB.pair(false, token, streamB).resume()
+
+  const [remoteId] = await once(request, 'data')
+  const [, , stream] = await paired
+  t.absent(stream.connected, 'not before the peer has the pair reply')
+  onreply()
+
+  // B went direct right away, A still sends through the relay
+  streamB.connect(socket, streamA.id, port)
+  streamA.connect(socket, remoteId, port)
+  streamA.write('hello')
+
+  const [data] = await once(streamB, 'data')
+  t.is(data.toString(), 'hello')
+
+  streamA.destroy()
+  streamB.destroy()
+})
+
 test('stats: session lifecycle', async (t) => {
   const udx = new UDX()
 
