@@ -206,6 +206,11 @@ class BlindRelaySession extends EventEmitter {
 
       session.emit('pair', isInitiator, token, stream, remoteId)
     }
+
+    // 4th pass: Connect the raw streams to their peers once these have the reply.
+    for (const link of pair.links) {
+      link.connect().catch(noop)
+    }
   }
 
   _onunpair({ token }) {
@@ -343,6 +348,17 @@ class BlindRelayLink {
 
     this.destroy(err)
     if (remote) remote.destroy(err)
+  }
+
+  // A peer that goes direct right away never sends anything here, so use the address of its session
+  async connect() {
+    const { rawStream } = this.session.stream
+    if (!rawStream || !rawStream.connected) return
+
+    const { socket, remotePort, remoteHost } = rawStream
+    await this.session.stream.flush() // until the peer has the pair reply, or has left
+
+    this._onfirewall(socket, remotePort, remoteHost)
   }
 
   _onfirewall(socket, port, host) {
